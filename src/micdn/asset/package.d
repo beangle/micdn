@@ -56,18 +56,29 @@ class AssetRepo {
   /// 非 `<dir>` bundle 的发布期文件索引（键为 bundle 名）：存在性与 gzip sidecar 查表（0 stat）。
   const FileIndex[string] bundleIndexes;
 
+  /// 当前配置声明的全部 bundle 名。
+  const bool[string] configuredBundles;
+
+  /// 是否按 `configuredBundles` 拦截未配置 bundle。直接构造的测试实例默认关闭；`build` 始终开启。
+  const bool restrictToConfiguredBundles;
+
   /** 构造资源仓库实例。
 
       Params:
           base         = 仓库根目录
           dynaBundles = dyna bundle 名集合；`null` 表示未登记
           bundleIndexes = 非 `<dir>` bundle 的文件索引；`null` 表示未构建
+          configuredBundles = 配置声明的 bundle 名集合
+          restrictToConfiguredBundles = 是否拦截未配置 bundle
   */
-  this(string base, bool[string] dynaBundles = null, FileIndex[string] bundleIndexes = null) {
+  this(string base, bool[string] dynaBundles = null, FileIndex[string] bundleIndexes = null,
+      bool[string] configuredBundles = null, bool restrictToConfiguredBundles = false) {
     enforce(base.length > 0, "repo base must not be empty");
     this.base = normalizeBasePath(base);
     this.dynaBundles = dynaBundles;
     this.bundleIndexes = bundleIndexes;
+    this.configuredBundles = configuredBundles;
+    this.restrictToConfiguredBundles = restrictToConfiguredBundles;
   }
 
   /** 非 `<dir>` bundle 的文件索引（按 bundle 名查；dyna 或未构建返回 null）。 */
@@ -100,6 +111,8 @@ class AssetRepo {
       首段为 bundle 名（索引根已含该层），其余段对齐 `{base}/{bundle}`。 */
   AssetFile get(ref const(ResourceUri) uri) const {
     auto bundle = uri.segs.length > 0 ? uri.segs[0] : "";
+    if (bundle.length > 0 && restrictToConfiguredBundles && (bundle !in configuredBundles))
+      return AssetFile.init;
     if (auto idx = bundleIndexFor(bundle)) {
       auto hit = idx.find(uri.segs[1 .. $]);
       if (hit is null)
@@ -109,6 +122,9 @@ class AssetRepo {
       auto location = rel.length == 0 ? idx.rootDir : idx.rootDir ~ "/" ~ rel.join("/");
       return AssetFile(bundle, location, *hit, hit.isDirectory);
     }
+    // 生产实例只允许 `<dir>` bundle 走 stat；非 `<dir>` bundle 必须命中发布期索引。
+    if (bundle.length > 0 && restrictToConfiguredBundles && !isDynaBundle(bundle))
+      return AssetFile.init;
     auto location = repositoryPath(base, uri);
     try {
       auto fi = getFileInfo(location);
@@ -122,6 +138,36 @@ class AssetRepo {
   static void prepareBase(string base) {
     mkdirRecurse(base);
     ensureDirWritable(base);
+  }
+
+  /** 删除 `asset.base` 下已从配置移除的 bundle 目录。
+
+      只处理顶层目录与符号链接：目录递归删除，符号链接仅删除链接本身（不触碰 `<dir>` 源目录）；
+      普通文件保留并告警。单个 bundle 清理失败不影响其余 bundle。
+  */
+  static void cleanStaleBundles(string base, const AssetBundle[string] bundles) {
+    if (!exists(base))
+      return;
+    foreach (entry; dirEntries(base, SpanMode.shallow, false)) {
+      auto name = baseName(entry.name);
+      if (name in bundles)
+        continue;
+      if (entry.isSymlink) {
+        logInfo("Removing stale asset bundle link: %s", entry.name);
+        try
+          remove(entry.name);
+        catch (Exception e)
+          logWarn("Cannot remove stale asset bundle link %s: %s", entry.name, e.msg);
+      } else if (entry.isDir) {
+        logInfo("Removing stale asset bundle: %s", entry.name);
+        try
+          clearDeployDir(entry.name);
+        catch (Exception e)
+          logWarn("Cannot remove stale asset bundle %s: %s", entry.name, e.msg);
+      } else {
+        logWarn("Ignoring non-bundle entry in asset base: %s", entry.name);
+      }
+    }
   }
 
   /** 根据全局配置构建静态资源仓库目录并返回仓库实例。
@@ -139,11 +185,13 @@ class AssetRepo {
     prepareBase(base);
 
     bool[string] dynaBundles;
+    bool[string] configuredBundles;
     FileIndex[string] indexes;
     size_t bundleCount, fileCount, dirCount, symlinkCount;
     StopWatch sw; // 仅累计索引构建耗时（部署期解压/下载不计入）
     logInfo("Building static resources at %s", base);
     foreach (c; config.asset.bundles) {
+      configuredBundles[c.name] = true;
       deployBundle(config, c);
       bool dyna;
       foreach (p; c.providers) {
@@ -169,9 +217,10 @@ class AssetRepo {
         }
       }
     }
+    cleanStaleBundles(base, config.asset.bundles);
     logInfo("Built asset bundle indexes: %s bundles, %s files, %s dirs%s in %s ms",
         bundleCount, fileCount, dirCount, symlinkSummaryPart(symlinkCount), sw.peek.total!"msecs");
-    return new AssetRepo(base, dynaBundles.rehash(), indexes);
+    return new AssetRepo(base, dynaBundles.rehash(), indexes, configuredBundles.rehash(), true);
   }
 
   /** 将单个 static `<bundle>` 安装到 `asset.base` 下。供 `build` 与 `micdn … deploy static` 共用。

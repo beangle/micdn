@@ -859,6 +859,7 @@ private int runDeployStatic(MicdnConfig config, string bundleName, bool force) {
       else
         logInfo("deploy static ok: %s -> %s", bundle.name, config.asset.base ~ "/" ~ bundle.name);
     }
+    AssetRepo.cleanStaleBundles(config.asset.base, config.asset.bundles);
     return ok ? 0 : 1;
   }
 

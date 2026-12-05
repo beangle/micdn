@@ -120,6 +120,10 @@ sudo -u micdn micdn -f /etc/micdn/micdn.xml resolve
 
 与 **`deploy`** 的分工：`resolve` 一次性处理配置中的全部 www doc 与 static bundle（等同 `deploy www` + `deploy static`，但不支持 `--force`）；`deploy www|static [NAME]` 可单独重装指定项并加 `--force`。二者日志固定输出到**控制台**（info），不读 `micdn.xml` 的 `log-file` / `log-level`。
 
+`resolve`、`deploy static`（省略 bundle 名，即全部）以及服务启动 / reload 时会删除 `<static base>` 下
+已从配置移除的 bundle 目录；`<dir>` bundle 只删除符号链接，不触碰源目录。`asset.base` 是配置驱动的
+部署缓存，卸载 bundle 时不需要手工清理；如仍有残留，可执行 `clean --yes` 清空整个 static 部署目录。
+
 ---
 
 ## 离线部署静态资源（`deploy`）

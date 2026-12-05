@@ -18,6 +18,7 @@ module micdn.asset_test;
 
 import micdn.asset;
 import micdn.config;
+import micdn.fs.file : makeSymlink;
 import micdn.model;
 import micdn.web;
 import micdn.fs.index : FileIndex;
@@ -192,6 +193,66 @@ unittest {
   auto dom = parseXml(content);
   auto config = parseAsset("~/tmp", dom);
   assert(config.base == expandTilde("~/tmp/static"));
+}
+
+@("asset build removes stale bundles and rejects unconfigured bundle paths")
+unittest {
+  auto home = absolutePath(buildPath(tempDir, "micdn-asset-stale-bundle"));
+  scope (exit)
+    if (exists(home))
+      rmdirRecurse(home);
+  auto assetBase = buildPath(home, "assets");
+  auto liveSource = buildPath(home, "live-source");
+  auto removedSource = buildPath(home, "removed-source");
+  mkdirRecurse(liveSource);
+  mkdirRecurse(removedSource);
+  write(buildPath(liveSource, "a.js"), "var a = 1;");
+  write(buildPath(removedSource, "keep.js"), "keep");
+  mkdirRecurse(buildPath(assetBase, "removed", "0.1"));
+  write(buildPath(assetBase, "removed", "0.1", "old.js"), "old");
+  makeSymlink(removedSource, buildPath(assetBase, "removed-link"));
+  write(buildPath(assetBase, "README.txt"), "not a bundle");
+
+  auto xml = `<?xml version="1.0"?><micdn>
+  <static base="` ~ assetBase ~ `">
+    <bundle name="live">
+      <dir location="` ~ liveSource ~ `"/>
+    </bundle>
+  </static>
+</micdn>`;
+  auto repo = AssetRepo.build(parse(home, xml));
+
+  assert(exists(buildPath(assetBase, "live", "a.js")), "configured bundle must be deployed");
+  assert(!exists(buildPath(assetBase, "removed")), "bundle removed from config must be deleted");
+  assert(!exists(buildPath(assetBase, "removed-link")), "removed dir bundle link must be deleted");
+  assert(exists(buildPath(removedSource, "keep.js")), "dir bundle source must be kept");
+  assert(exists(buildPath(assetBase, "README.txt")), "non-directory entries must be kept");
+  assert(repo.get(segsOf("/live/a.js")).path !is null);
+
+  // 即使外部重新放回旧目录，运行时也不能再按路径兜底服务未配置的 bundle。
+  mkdirRecurse(buildPath(assetBase, "removed", "0.1"));
+  write(buildPath(assetBase, "removed", "0.1", "old.js"), "old");
+  assert(repo.get(segsOf("/removed/0.1/old.js")).path is null);
+}
+
+@("asset empty config still removes and rejects every bundle")
+unittest {
+  auto home = absolutePath(buildPath(tempDir, "micdn-asset-empty-config"));
+  scope (exit)
+    if (exists(home))
+      rmdirRecurse(home);
+  auto assetBase = buildPath(home, "assets");
+  mkdirRecurse(buildPath(assetBase, "removed", "0.1"));
+  write(buildPath(assetBase, "removed", "0.1", "old.js"), "old");
+
+  auto xml = `<?xml version="1.0"?><micdn><static base="` ~ assetBase ~ `"/></micdn>`;
+  auto repo = AssetRepo.build(parse(home, xml));
+
+  assert(!exists(buildPath(assetBase, "removed")), "empty static config must clean all bundles");
+  mkdirRecurse(buildPath(assetBase, "removed", "0.1"));
+  write(buildPath(assetBase, "removed", "0.1", "old.js"), "old");
+  assert(repo.get(segsOf("/removed/0.1/old.js")).path is null,
+      "empty configured bundle set must still reject unconfigured paths");
 }
 
 @("asset bundle redeploy skips precompression when deploy skipped via manifest")

@@ -45,6 +45,7 @@ bool resolveMicdn(MicdnConfig config) {
       if (!resolveStaticBundle(config, bundle))
         ok = false;
     }
+    AssetRepo.cleanStaleBundles(config.asset.base, config.asset.bundles);
   }
 
   return ok;
