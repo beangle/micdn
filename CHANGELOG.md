@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.4.4 (2026-11-27)
+## v0.4.4 (2026-12-05)
 
 - **XML 实体解码修复**：`micdn.xml` 属性统一经 `decodeXML` 解析，支持 `&amp;`、`&lt;`、
   `&gt;`、`&quot;`、`&apos;` 以及十进制/十六进制字符引用。修复 bucket `key` 含 `&`、`<`、`>`
@@ -9,6 +9,9 @@
   正确解码实体并保留 CDATA 原文。
 - **配置序列化**：`toXml` 对所有属性值做 XML 转义，制表符、换行与回车使用字符引用，
   保证 `micdn.xml` 与管理接口输出可安全往返。
+- **静态 bundle 清理**：`resolve`、全量 `deploy static` 以及服务启动 / reload 时，删除
+  `<static base>` 下已从配置移除的 bundle；`<dir>` bundle 只删除符号链接，不触碰源目录。
+  运行时也不再按路径兜底服务未配置的 bundle，即使旧目录残留仍返回 404。
 
 完整说明见 [docs/release-v0.4.4.md](docs/release-v0.4.4.md)。
 
