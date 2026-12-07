@@ -18,6 +18,7 @@ module micdn.www;
 /// WWW 静态内容：构建时按 `<doc>` 挂载到 `www.base` 下同名路径，运行时 `base ~ httpPath` 直接读盘。
 
 import std.algorithm;
+import std.conv : to;
 import std.datetime : SysTime, UTC;
 import std.datetime.stopwatch : AutoStart, StopWatch;
 import std.exception;
@@ -121,7 +122,8 @@ class WwwRepo {
     const(WwwDocConfig)[] docs;
     docs.reserve(config.www.docs.length);
     foreach (doc; config.www.docs) {
-      deployDoc(config, doc);
+      if (!deployDoc(config, doc))
+        logWarn("www doc %s is mounted without a fresh deploy; serving existing content if present", doc.name);
       docs ~= servingDoc(wwwBase, doc);
     }
     auto repo = new WwwRepo(wwwBase, docs);
@@ -131,19 +133,32 @@ class WwwRepo {
 
   /** 为全部 doc 构建发布期文件索引并输出**汇总**日志（deploy 完成后调用，启动期一次目录遍历）。 */
   private void buildIndexes() {
-    size_t docCount, fileCount, dirCount, symlinkCount;
+    size_t docCount, fileCount, dirCount, symlinkCount, skippedCount;
     auto sw = StopWatch(AutoStart.yes);
     foreach (doc; docs) {
       auto docDir = buildPath(base, doc.name);
-      auto idx = new FileIndex(docDir);
+      if (!exists(docDir) || !std.file.isDir(docDir)) {
+        skippedCount++;
+        logWarn("www doc %s not indexed: %s does not exist, requests will 404 until it is deployed", doc.name, docDir);
+        continue;
+      }
+      FileIndex idx;
+      try {
+        idx = new FileIndex(docDir);
+      } catch (Exception e) {
+        skippedCount++;
+        logWarn("www doc %s not indexed: %s", doc.name, e.msg);
+        continue;
+      }
       docIndexes[doc.name] = idx;
       docCount++;
       fileCount += idx.fileCount;
       dirCount += idx.dirCount;
       symlinkCount += idx.symlinkCount;
     }
-    logInfo("Built www file indexes: %s docs, %s files, %s dirs%s in %s ms",
-        docCount, fileCount, dirCount, symlinkSummaryPart(symlinkCount), sw.peek.total!"msecs");
+    auto skipped = skippedCount > 0 ? ", " ~ skippedCount.to!string ~ " skipped" : "";
+    logInfo("Built www file indexes: %s docs, %s files, %s dirs%s%s in %s ms",
+        docCount, fileCount, dirCount, symlinkSummaryPart(symlinkCount), skipped, sw.peek.total!"msecs");
   }
 
   /// autodeploy 重新部署某 doc 后重建其索引（供 `WwwAutoDeployer` 调用）。
@@ -160,7 +175,13 @@ class WwwRepo {
   private void buildDocIndex(const(WwwDocConfig) doc) {
     auto docDir = buildPath(base, doc.name);
     auto sw = StopWatch(AutoStart.yes);
-    auto idx = new FileIndex(docDir);
+    FileIndex idx;
+    try {
+      idx = new FileIndex(docDir);
+    } catch (Exception e) {
+      logWarn("Cannot rebuild www file index for doc '%s': %s", doc.name, e.msg);
+      return;
+    }
     docIndexes[doc.name] = idx;
     logInfo("Rebuilt www file index for doc '%s': %s files, %s dirs%s in %s ms",
         doc.name, idx.fileCount, idx.dirCount, symlinkSummaryPart(idx.symlinkCount), sw.peek.total!"msecs");

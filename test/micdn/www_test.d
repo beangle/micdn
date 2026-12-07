@@ -319,6 +319,52 @@ unittest {
   assert(miss.doc is repo.docs[0]);
 }
 
+@("WwwRepo.build tolerates failed deploy and keeps last content")
+unittest {
+  auto home = buildPath(tempDir, "micdn-www-deploy-failed-keep");
+  scope (exit)
+    if (exists(home))
+      rmdirRecurse(home);
+  mkdirRecurse(buildPath(home, "www", "app"));
+  write(buildPath(home, "www", "app", "index.html"), "last good");
+
+  auto xml = `<?xml version="1.0"?><micdn>
+  <maven/><npm/>
+  <www base="` ~ home ~ `/www">
+    <doc name="app" zip="` ~ home ~ `/missing.zip" try-file="index.html" />
+  </www>
+</micdn>`;
+  auto config = parse(home, xml);
+  auto repo = WwwRepo.build(config);
+
+  assert(repo.docs.length == 1);
+  auto hit = repo.get(segsOf("/app/"));
+  assert(hit.path !is null, "last deployed content must stay servable after deploy failure");
+  assert(hit.path.endsWith("index.html"));
+}
+
+@("WwwRepo.build tolerates failed deploy with no existing content")
+unittest {
+  auto home = buildPath(tempDir, "micdn-www-deploy-failed-empty");
+  scope (exit)
+    if (exists(home))
+      rmdirRecurse(home);
+
+  auto xml = `<?xml version="1.0"?><micdn>
+  <maven/><npm/>
+  <www base="` ~ home ~ `/www">
+    <doc name="app" zip="` ~ home ~ `/missing.zip" try-file="index.html" />
+  </www>
+</micdn>`;
+  auto config = parse(home, xml);
+  auto repo = WwwRepo.build(config);
+
+  assert(repo.docs.length == 1);
+  auto miss = repo.get(segsOf("/app/"));
+  assert(miss.path is null, "doc without deployed content must yield 404, not crash startup");
+  assert(miss.doc !is null);
+}
+
 @("WwwRepo try-file uses longest doc prefix")
 unittest {
   auto tmp = buildPath(tempDir, "micdn-www-tryfile-prefix");
