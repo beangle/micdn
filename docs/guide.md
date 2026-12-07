@@ -4,7 +4,7 @@
 
 轻量 CDN / 静态资源服务：Maven、npm、WebJar/本地静态包、WWW 文档站点与 Blob 存储（含可选 S3 兼容 API）。配置驱动，单进程 HTTP。
 
-**License:** GPLv3 · **Version:** 0.4.4
+**License:** GPLv3 · **Version:** 0.4.5
 
 ## 功能
 
@@ -137,13 +137,15 @@ npm install @scope/xxx@dev --registry http://micdn:8888/npm/
   不带版本、判定不了来源，因此**把正式版与 `<dev>` 两个上游的文档都取回来并入同一份**
   （`NpmRepo.allUpstreams` + `mergeUpstreamPackument`：已有文件为准，上游文档只补缺失的版本/`time`/tag，
   再按合并后的版本集重推 `dist-tags`）——否则「开发版上游只有 `dev`、正式版上游只有 `latest`」会互相覆盖，
-  `npm install <pkg>` 可能只看到 dev 版本。`resolve` 解析 dist-tag 时先读本地这份，本地没有该 tag 才按
-  tag 所属的上游重新拉取（也是并入式落盘）；`micdn install` 落盘同样只合并不覆盖。
+  `npm install <pkg>` 可能只看到 dev 版本。部署（启动、`resolve`、`deploy www|static`）解析 dist-tag 时
+  总是按 tag 所属的上游回源刷新 packument，再读取当前 tag；上游不可达时回退本地缓存。`micdn install`
+  落盘同样只合并不覆盖。
 - 消费方把它当 registry 用即可：`npm install @xurp/manual@dev --registry http://micdn:8888/npm/`。
 - 版本可以写具体版本，也可以写 dist-tag（`@xurp/manual@dev`、`@xurp/manual@latest`）：tag 先取 packument 的
   `dist-tags` 解析成具体版本，再按 npm 目录规范取 tgz（`{pkg}/-/{name}-{version}.tgz`）。
-- 部署目录名仍是配置里写的版本（tag `dev` → `{static base}/{bundle}/dev/`），内容随 tag 指向的版本更新；
-  是否重新解压仍按 tgz 的 mtime 判断（`manifest.json` 快路径）。
+- 部署目录名仍是配置里写的版本（tag `dev` → `{static base}/{bundle}/dev/`），内容随 tag 指向的版本更新。
+  开发版 tag 指向的同版本包被覆盖重发时也会重新取 tgz；下载内容与本地一致则保留原文件（mtime 不变），
+  `manifest.json` 快路径仍可命中。写具体版本（如 `0.0.4-dev.2`）时按不可变处理，部署不刷新上游。
 
 正式版与开发版为什么共用一个入口与一份 packument、上游文档如何并入，见
 [merged_repo.md](merged_repo.md)。

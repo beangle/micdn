@@ -333,7 +333,8 @@ class AssetRepo {
       string scopePart, string namePart, string versionPart, bool force) {
     auto base = config.asset.base;
     // 开发版（dev/预发布）只走 <npm><dev> 上游；目录名仍用配置里写的版本（如 dev）
-    auto tgzPath = fetchNpmTarball(config, scopePart, namePart, versionPart);
+    // 部署是「按配置生成当前目录」：dist-tag 可能已移动，必须回源刷新后再解压。
+    auto tgzPath = fetchNpmTarball(config, scopePart, namePart, versionPart, true);
     if (tgzPath is null) {
       logWarn("Cannot resolve npm package %s", np.packageSpec);
       return false;

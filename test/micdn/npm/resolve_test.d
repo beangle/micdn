@@ -287,3 +287,73 @@ unittest {
   assert(doc["versions"]["0.0.4"]["dist"]["tarball"].str == releaseUrl);
   assert(doc["versions"]["0.0.5-dev.1"]["dist"]["tarball"].str == devUrl);
 }
+
+@("deploy refresh follows a moved dist-tag from the dev upstream")
+unittest {
+  auto home = tempHome("refresh-tag");
+  scope (exit)
+    if (exists(home))
+      rmdirRecurse(home);
+  auto npmBase = buildPath(home, "npm");
+  auto devUpstream = buildPath(home, "up-dev");
+
+  // 本地是上一次部署留下的 dev -> 0.0.4-dev.1
+  putPackument(npmBase, "xurp", "manual",
+      `{"name":"@xurp/manual","dist-tags":{"dev":"0.0.4-dev.1"},`
+      ~ `"versions":{"0.0.4-dev.1":{"dist":{"tarball":"https://dev/@xurp/manual/-/manual-0.0.4-dev.1.tgz"}}}}`);
+  putTarball(npmBase, "xurp", "manual", "0.0.4-dev.1");
+
+  // 上游已把 dev 指向新版本（file:// 上游无法让 packument 文件与 tgz 目录同名共存，
+  // tgz 刷新由下一个用例单独覆盖）
+  putPackument(devUpstream, "xurp", "manual",
+      `{"name":"@xurp/manual","dist-tags":{"dev":"0.0.5-dev.1"},`
+      ~ `"versions":{"0.0.5-dev.1":{"dist":{"tarball":"https://dev/@xurp/manual/-/manual-0.0.5-dev.1.tgz"}}}}`);
+
+  auto config = parse(home, `<?xml version="1.0"?><micdn><npm base="` ~ npmBase ~ `">
+  <remote url="` ~ deadRemote ~ `"/>
+  <dev remote="file://` ~ devUpstream ~ `"/>
+</npm></micdn>`);
+  auto repo = NpmRepo.build(config);
+
+  // 普通读取仍命中本地缓存；部署刷新会按 dev 上游重新解析 tag。
+  assert(repo.resolveVersion("xurp", "manual", "dev") == "0.0.4-dev.1");
+  assert(repo.resolveVersion("xurp", "manual", "dev", true) == "0.0.5-dev.1");
+  auto doc = parseJSON(readText(buildPath(npmBase, "@xurp/manual")));
+  assert(doc["dist-tags"]["dev"].str == "0.0.5-dev.1");
+}
+
+@("deploy refresh replaces a republished dev version but keeps unchanged bytes cached")
+unittest {
+  auto home = tempHome("refresh-same-version");
+  scope (exit)
+    if (exists(home))
+      rmdirRecurse(home);
+  auto npmBase = buildPath(home, "npm");
+  auto devUpstream = buildPath(home, "up-dev");
+
+  putPackument(npmBase, "xurp", "manual",
+      `{"name":"@xurp/manual","dist-tags":{"dev":"0.0.4-dev.1"},`
+      ~ `"versions":{"0.0.4-dev.1":{"dist":{"tarball":"https://dev/@xurp/manual/-/manual-0.0.4-dev.1.tgz"}}}}`);
+  auto localTgz = putTarball(npmBase, "xurp", "manual", "0.0.4-dev.1");
+  std.file.write(localTgz, "old");
+  auto upstreamTgz = buildPath(devUpstream, "@xurp", "manual", "-", "manual-0.0.4-dev.1.tgz");
+  mkdirRecurse(dirName(upstreamTgz));
+
+  auto config = parse(home, `<?xml version="1.0"?><micdn><npm base="` ~ npmBase ~ `">
+  <remote url="` ~ deadRemote ~ `"/>
+  <dev remote="file://` ~ devUpstream ~ `"/>
+</npm></micdn>`);
+  auto repo = NpmRepo.build(config);
+
+  // 同版本、同内容：保留本地文件，避免每次启动都重解压。
+  write(upstreamTgz, "old");
+  auto before = timeLastModified(localTgz);
+  assert(repo.fetch("xurp", "manual", "0.0.4-dev.1", repo.upstreamsFor("dev"), true));
+  assert(readText(localTgz) == "old");
+  assert(timeLastModified(localTgz) == before);
+
+  // 同版本、内容被覆盖重发：替换本地 tgz，后续部署才会真正更新。
+  write(upstreamTgz, "new");
+  assert(repo.fetch("xurp", "manual", "0.0.4-dev.1", repo.upstreamsFor("dev"), true));
+  assert(readText(localTgz) == "new");
+}

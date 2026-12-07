@@ -189,19 +189,57 @@ class NpmRepo {
       `resolve` 已按原始规格（tag）选定来源后，取 tgz 要沿用同一份上游：解析出的具体版本未必能
       单凭版本号判定来源（如 tag `next` 解析成 `1.0.0-next.1`，标识 `next` 不在 `developmentIds`
       里），否则会出现「packument 取自 dev 上游、tgz 却去正式版上游找」的错配。
+
+      `refresh` 为真且本地已有 tgz 时仍回源下载：开发版同一版本号可能被覆盖重发，不能只看路径是否存在。
+      新文件与本地内容一致时保留本地文件（mtime 不变，部署 manifest 快路径仍可命中）；回源失败则继续
+      使用本地缓存。
   */
-  bool fetch(string scopePart, string namePart, string versionPart, const(string[]) upstreams) const {
+  bool fetch(string scopePart, string namePart, string versionPart, const(string[]) upstreams,
+      bool refresh = false) const {
     auto local = localTarball(scopePart, namePart, versionPart);
-    if (exists(local))
+    if (exists(local) && !refresh)
       return true;
+    // 未配置该通道的上游：只认本地，刷新也不该把它当成失败。
+    if (refresh && upstreams.length == 0)
+      return exists(local);
     foreach (registryBase; upstreams) {
       string url = tarballUrl(scopePart, namePart, versionPart, registryBase);
       logInfo("Downloading %s", url);
-      if (curlDownload(url, local, tokenOf(registryBase))) {
+      if (refreshDownload(url, local, tokenOf(registryBase), refresh)) {
         return true;
       }
     }
+    if (exists(local)) {
+      logWarn("Cannot refresh %s, keeping local copy", local);
+      return true;
+    }
     return false;
+  }
+
+  /// 下载 tgz；`refresh` 为真且目标已存在时先下到临时文件，内容一致则保留旧文件。
+  private bool refreshDownload(string url, string local, string bearerToken, bool refresh) const {
+    if (!refresh || !exists(local))
+      return curlDownload(url, local, bearerToken);
+
+    auto candidate = local ~ ".incoming";
+    scope (exit)
+      if (exists(candidate))
+        remove(candidate);
+    if (!curlDownload(url, candidate, bearerToken))
+      return false;
+    if (sameFileContents(local, candidate)) {
+      logInfo("Unchanged %s", local);
+      return true;
+    }
+    rename(candidate, local);
+    return true;
+  }
+
+  /// 比较两个文件内容；大小不同直接返回 false。
+  private bool sameFileContents(string a, string b) const {
+    if (getSize(a) != getSize(b))
+      return false;
+    return read(a) == read(b);
   }
 
   /** 包元数据（packument）：本地有 `{base}/{pkg}` 返回 true；
@@ -297,17 +335,19 @@ class NpmRepo {
          把上游文档与已有文件、本地已装入的版本合成一份），所以「开发版上游只有 dev tag、
          正式版上游只有 latest」不会互相遮蔽。
   */
-  string resolveVersion(string scopePart, string namePart, string versionSpec) const {
+  string resolveVersion(string scopePart, string namePart, string versionSpec, bool refresh = false) const {
     auto spec = versionSpec.strip;
     if (isConcreteVersion(spec))
       return spec;
 
     auto ruri = packageUri(scopePart, namePart);
-    if (auto ver = localTag(ruri, spec))
-      return ver;
-    if (fetchPackument(ruri, spec, true))
+    if (!refresh) {
       if (auto ver = localTag(ruri, spec))
         return ver;
+    }
+    fetchPackument(ruri, spec, true);
+    if (auto ver = localTag(ruri, spec))
+      return ver;
     logWarn("npm dist-tag %s not found in %s", spec, ruri);
     return null;
   }
@@ -379,18 +419,24 @@ bool isDevVersionSpec(string versionSpec) {
       除非本地已装入）；正式版走 `<npm><remote>`。这样 tag `next` 解析成 `1.0.0-next.1` 后
       仍从同一个上游取 tgz，不会因版本标识不同而错配来源。
 */
-string fetchNpmTarball(NpmRepo repo, string scopePart, string namePart, string versionSpec) {
-  auto ver = repo.resolveVersion(scopePart, namePart, versionSpec);
+string fetchNpmTarball(NpmRepo repo, string scopePart, string namePart, string versionSpec,
+    bool refresh = false) {
+  auto spec = versionSpec.strip;
+  bool revalidateTag = refresh && !isConcreteVersion(spec);
+  auto ver = repo.resolveVersion(scopePart, namePart, spec, revalidateTag);
   if (ver is null)
     return null;
-  if (!repo.fetch(scopePart, namePart, ver, repo.upstreamsFor(versionSpec)))
+  // 开发版 tag 指向的同一版本可能被覆盖重发；正式版 tag 只随版本号变化，不必重下同名 tgz。
+  bool redownload = revalidateTag && isDevVersionSpec(spec);
+  if (!repo.fetch(scopePart, namePart, ver, repo.upstreamsFor(spec), redownload))
     return null;
   return repo.localTarball(scopePart, namePart, ver);
 }
 
 /// `fetchNpmTarball` 的配置版：本地仓库即 `<npm base>`（正式版与开发版共用）。
-string fetchNpmTarball(MicdnConfig config, string scopePart, string namePart, string versionSpec) {
-  return fetchNpmTarball(NpmRepo.build(config), scopePart, namePart, versionSpec);
+string fetchNpmTarball(MicdnConfig config, string scopePart, string namePart, string versionSpec,
+    bool refresh = false) {
+  return fetchNpmTarball(NpmRepo.build(config), scopePart, namePart, versionSpec, refresh);
 }
 
 /** 包名路径：`/name`（unscoped）或 `/@scope/name`（scoped）——即 packument 的路径形态。

@@ -3,7 +3,7 @@
 A minimal, config-driven CDN: one HTTP process serving Maven, npm, WebJars and static assets,
 documentation sites, and blob storage (with an optional S3-compatible API).
 
-**License:** GPLv3 · **Version:** 0.4.4
+**License:** GPLv3 · **Version:** 0.4.5
 
 ## Services
 

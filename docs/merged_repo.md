@@ -71,6 +71,10 @@
 
 同名版本条目以先到的为准，它 `dist.tarball` 指向的 registry（正式版或 dev）因此是稳定的。
 
+部署路径（`resolve` / `deploy www|static`）不把本地 `dist-tags` 当成最终答案：dist-tag 会移动，
+每次部署都按 tag 所属上游强制刷新 packument 后再解析；开发版 tag 还会重新下载同名 tgz，以覆盖
+「同一版本号被重新发布」的情况。回源失败时保留本地缓存。写具体版本时按不可变处理，不回源刷新。
+
 ### maven 版本目录元数据：TTL 保鲜 + 别名
 
 - `micdn install` 装入快照构件时扫描版本目录，写 `maven-metadata.xml`（`<snapshot><timestamp>` / `<buildNumber>`、
