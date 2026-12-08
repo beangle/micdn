@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.5 (2026-12-08)
+
+- **npm 部署刷新 dist-tag**：启动、`resolve` 与 `deploy www|static` 解析 dist-tag 时，按 tag
+  所属上游刷新 packument 后再解析，不再被本地旧缓存挡住。开发版 tag 指向的同版本 tgz 会重新下载，
+  覆盖“同版本号被重新发布”的情况；内容未变时保留本地文件与 mtime，回源失败时继续使用本地缓存。
+  配置里写具体版本时仍按不可变处理，不触发上游刷新。
+- **www 部署失败不再中断启动**：单个 `<doc>` 部署失败时记录告警并继续挂载；已有内容继续服务，
+  没有内容则返回 404。缺失或无法建立索引的文档目录会跳过并告警，auto-deploy 重建索引失败时保留旧索引。
+  显式的 `micdn deploy www <doc>` 仍以非零状态报告失败。
+
+完整说明见 [docs/release-v0.4.5.md](docs/release-v0.4.5.md)。
+
 ## v0.4.4 (2026-12-05)
 
 - **XML 实体解码修复**：`micdn.xml` 属性统一经 `decodeXML` 解析，支持 `&amp;`、`&lt;`、

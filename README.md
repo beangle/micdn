@@ -144,7 +144,7 @@ file first and rename on success.
 | [docs/native.md](docs/native.md) | The `/native` distribution repository |
 | [docs/reload.md](docs/reload.md) | Configuration reload |
 | [docs/stress_test.md](docs/stress_test.md) | Stress-test guide and results |
-| [docs/release-v0.4.4.md](docs/release-v0.4.4.md) | Current release notes |
+| [docs/release-v0.4.5.md](docs/release-v0.4.5.md) | Current release notes |
 
 Packaging scripts (each starts from `dub clean` and an emptied `target/`):
 
